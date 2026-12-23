@@ -20,7 +20,7 @@ if [ -f "$STATE/launch.log" ]; then
 fi
 exec > "$STATE/launch.log" 2>&1
 
-echo "=== CALLBACK STAR RAIDERS v0.1 LAUNCH ==="
+echo "=== CALLBACK STAR RAIDERS v0.1.1 LAUNCH ==="
 date
 cd "$APP"
 sha256sum -c SHA256SUMS

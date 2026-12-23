@@ -16,7 +16,7 @@ The original game is run by Atari800; this project does not reimplement the
 game or distribute the cartridge image. This project is not affiliated with
 Atari, the game publisher, or the manufacturer of the Callback.
 
-## Status: v0.1.0 source release
+## Status: v0.1.1 source release
 
 The original personal build has been accepted on a Callback 8020 running
 Sailfish OS 5.3.0.22, built with the Sailfish 5.1.0.11 aarch64 Platform SDK.

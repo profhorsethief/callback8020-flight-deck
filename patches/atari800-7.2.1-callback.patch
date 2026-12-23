@@ -530,10 +530,10 @@ index 0000000..912a6d3
 +}
 +#endif
 diff --git a/src/sdl/input.c b/src/sdl/input.c
-index 7e4ed16..567bca0 100644
+index 7e4ed16..dc776cc 100644
 --- a/src/sdl/input.c
 +++ b/src/sdl/input.c
-@@ -1079,7 +1079,18 @@ static Uint32 ResizeDelayCallback(Uint32 interval, void *param)
+@@ -1079,7 +1079,22 @@ static Uint32 ResizeDelayCallback(Uint32 interval, void *param)
  static unsigned char *atari_screen_backup;
  #endif
  
@@ -543,16 +543,55 @@ index 7e4ed16..567bca0 100644
 +
  int PLATFORM_Keyboard(void)
 +{
-+    return callback_keypad_commands(
-+        callback_original_keyboard()
-+    );
++    int key = callback_original_keyboard();
++
++    /* Application exit must bypass keypad translation. */
++    if (key == AKEY_EXIT)
++        return key;
++
++    return callback_keypad_commands(key);
 +}
 +
 +static int callback_original_keyboard(void)
  {
  	int shiftctrl = 0;
  	SDL_Event event;
-@@ -2632,8 +2643,93 @@ int PLATFORM_PORT(int num)
+@@ -1241,6 +1256,22 @@ int PLATFORM_Keyboard(void)
+ 
+ 		case SDL_WINDOWEVENT:
+ 			switch (event.window.event) {
++			case SDL_WINDOWEVENT_CLOSE:
++                Log_print("Callback lifecycle: window close requested");
++                Log_flushlog();
++                return AKEY_EXIT;
++            case SDL_WINDOWEVENT_FOCUS_LOST:
++                lastkey = SDLK_UNKNOWN;
++                key_pressed = 0;
++                lastuni = 0;
++                key_control = 0;
++                Log_print("Callback lifecycle: focus lost");
++                Log_flushlog();
++                break;
++            case SDL_WINDOWEVENT_FOCUS_GAINED:
++                Log_print("Callback lifecycle: focus gained");
++                Log_flushlog();
++                break;
+ 			case SDL_WINDOWEVENT_SIZE_CHANGED:
+ 			case SDL_WINDOWEVENT_RESIZED:
+ 				VIDEOMODE_SetWindowSize(event.window.data1, event.window.data2);
+@@ -1278,8 +1309,9 @@ int PLATFORM_Keyboard(void)
+ 			break;
+ #endif
+ 		case SDL_QUIT:
+-			return AKEY_EXIT;
+-			break;
++            Log_print("Callback lifecycle: SDL quit requested");
++            Log_flushlog();
++            return AKEY_EXIT;
+ #if HAVE_WINDOWS_H && !SDL2
+ 		case SDL_USEREVENT:
+ 			/* Process delayed video resize on Windows 7, see above. */
+@@ -2632,8 +2664,93 @@ int PLATFORM_PORT(int num)
  #endif
  }
  
@@ -646,6 +685,123 @@ index 7e4ed16..567bca0 100644
  #ifdef DONT_DISPLAY
  	return 1;
  #else
+diff --git a/src/sdl/main.c b/src/sdl/main.c
+index ecaf6c3..08f6316 100644
+--- a/src/sdl/main.c
++++ b/src/sdl/main.c
+@@ -168,8 +168,41 @@ static int osk_consol_mask = 0;
+ static int osk_consol_delay = 0;
+ #endif
+ 
++#if SDL2
++#include <SDL.h>
++#include <signal.h>
++#include <stdlib.h>
++
++static volatile sig_atomic_t callback_shutdown_requested = 0;
++
++static void callback_sigterm(int signum)
++{
++    (void)signum;
++    callback_shutdown_requested = 1;
++}
++
++static int callback_is_foreground(void)
++{
++    SDL_Window *window = SDL_GetKeyboardFocus();
++
++    if (window == NULL)
++        return FALSE;
++
++    return !(SDL_GetWindowFlags(window) &
++             (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
++}
++#endif
++
+ int main(int argc, char **argv)
+ {
++#if SDL2
++    const char *callback_env = getenv("CALLBACK_KEYPAD_MAP");
++    int callback_mode = callback_env != NULL &&
++                        callback_env[0] == '1' &&
++                        callback_env[1] == '\0';
++    int callback_paused = FALSE;
++#endif
++
+ #if HAVE_WINDOWS_H
+ 	/* Handle Windows console signals myself. If not, then closing
+ 	   the console window would cause emulator crash due to the sound
+@@ -190,9 +223,54 @@ int main(int argc, char **argv)
+ 			exit(0);
+ 	}
+ 
++#if SDL2
++    if (callback_mode) {
++        if (signal(SIGTERM, callback_sigterm) == SIG_ERR)
++            Log_print("Callback lifecycle: signal setup failed");
++        else
++            Log_print("Callback lifecycle: enabled");
++        Log_flushlog();
++    }
++#endif
++
+ 	/* main loop */
+ 	for (;;) {
++#if SDL2
++        if (callback_mode && callback_shutdown_requested)
++            break;
++#endif
++
+ 		INPUT_key_code = PLATFORM_Keyboard();
++
++#if SDL2
++        if (callback_mode) {
++            if (callback_shutdown_requested ||
++                INPUT_key_code == AKEY_EXIT)
++                break;
++
++            if (!callback_is_foreground()) {
++                if (!callback_paused) {
++                    Sound_Pause();
++                    callback_paused = TRUE;
++                    Log_print("Callback lifecycle: background paused");
++                    Log_flushlog();
++                }
++
++                INPUT_key_code = AKEY_NONE;
++                SDL_Delay(20);
++                continue;
++            }
++
++            if (callback_paused) {
++                Sound_Continue();
++                callback_paused = FALSE;
++                INPUT_key_code = AKEY_NONE;
++                Log_print("Callback lifecycle: foreground resumed");
++                Log_flushlog();
++            }
++        }
++#endif
++
+ #ifdef USE_UI_BASIC_ONSCREEN_KEYBOARD
+ 		if (osk_consol_delay > 0) {
+ 			/* Keep a console key picked from the on-screen keyboard
+@@ -228,6 +306,15 @@ int main(int argc, char **argv)
+ 		if (Atari800_display_screen)
+ 			PLATFORM_DisplayScreen();
+ 	}
++
++#if SDL2
++    Log_print("Callback lifecycle: graceful shutdown (%s)",
++              callback_shutdown_requested ? "SIGTERM" : "quit");
++    Log_flushlog();
++
++    Atari800_Exit(FALSE);
++    return 0;
++#endif
+ }
+ 
+ /*
 diff --git a/src/sdl/video_sw.c b/src/sdl/video_sw.c
 index 180c3d6..4e02b2f 100644
 --- a/src/sdl/video_sw.c
