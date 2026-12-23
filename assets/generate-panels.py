@@ -2,7 +2,8 @@
 """Original neutral instrument panels, not the author's personal artwork."""
 from pathlib import Path
 from PIL import Image, ImageDraw
-here=Path(__file__).resolve().parent
+here=Path(__file__).resolve().parent / 'generic'
+here.mkdir(exist_ok=True)
 for name in ('top','bottom'):
     im=Image.new('RGB',(480,140),(12,20,23))
     d=ImageDraw.Draw(im)

@@ -20,15 +20,17 @@ Atari, the game publisher, or the manufacturer of the Callback.
 
 The original personal build has been accepted on a Callback 8020 running
 Sailfish OS 5.3.0.22, built with the Sailfish 5.1.0.11 aarch64 Platform SDK.
-The clean public build and general installer must still be tested from
-scratch. Other OS versions and device variants are not yet validated.
+The fresh GitHub checkout, SDK build and isolated runtime installation
+have passed validation. Fresh-device menu registration and other OS
+versions or device variants are not yet validated.
 
 ## What is included
 
 The pinned Atari800 7.2.1 source patch adds the Callback keypad adapter and
 the cockpit renderer. The startup guide is a separate small SDL2 program.
-The package includes original generic panels, generated font atlases and
-launcher icons. The author's personal cockpit pictures are not included.
+The package includes the original cockpit artwork supplied by
+@profhorsethief, optional generic panels, generated font atlases,
+and launcher icons.
 
 ## Build from source
 
@@ -73,7 +75,19 @@ The app uses the native mtk-kpd keypad name, checks asset integrity, displays
 the reference guide, then starts the emulator. F1/F2 retain their existing
 system roles. State and logs live in the user's local data directory.
 
-### Personal panels
+### Cockpit artwork options
+
+The original artwork is installed by default. To install the generic
+cockpit instead, use:
+
+    CALLBACK_COCKPIT_THEME=generic bash scripts/install.sh defaultuser@DEVICE_ADDRESS /absolute/path/to/your-own-cartridge.rom
+
+Both options use the same green instrument typography.
+No emulator recompilation is required.
+
+The original cockpit artwork, including its photograph, is included
+with permission. No additional license for third-party material in
+those panels is asserted.
 
 The included BMP panels are 480×140 each. Users may substitute artwork they
 are authorized to use by replacing the development asset BMPs before
@@ -107,7 +121,7 @@ Atari800 Development Team. The upstream project is licensed under the GNU
 General Public License, version 2 or later. See COPYING and the original
 upstream notices in UPSTREAM-README.txt.
 
-The recommended license for the Callback-specific source and original assets
+The recommended license for the Callback-specific source and generic assets
 is GPL-2.0-or-later, compatible with Atari800. The repository owner must
 confirm adoption of that license before making this candidate public.
 The reference's rasterized DejaVu labels retain their corresponding font

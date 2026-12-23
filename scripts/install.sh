@@ -27,7 +27,24 @@ mkdir -p "$STAGE/bin" "$STAGE/assets" "$STAGE/menu"
 cp "$ROOT/build/atari800/src/atari800" "$STAGE/bin/atari800-callback-cockpit"
 cp "$ROOT/build/reference/callback-control-reference" "$STAGE/bin/"
 cp "$ROOT/reference/reference.bmp" "$STAGE/"
-cp "$ROOT/assets/"*.bmp "$STAGE/assets/"
+THEME="${CALLBACK_COCKPIT_THEME:-original}"
+
+case "$THEME" in
+    original) PANELS="$ROOT/assets" ;;
+    generic)  PANELS="$ROOT/assets/generic" ;;
+    *)
+        echo "Invalid cockpit theme: $THEME" >&2
+        exit 2
+        ;;
+esac
+
+echo "Cockpit theme: $THEME"
+
+cp "$PANELS/cockpit-top.bmp" \
+   "$PANELS/cockpit-bottom.bmp" "$STAGE/assets/"
+
+cp "$ROOT/assets/font-small.bmp" \
+   "$ROOT/assets/font-large.bmp" "$STAGE/assets/"
 cp "$ROOT/config/startup.cfg" "$ROOT/config/diagnostic.XCompose" "$STAGE/"
 cp "$ROOT/launcher/launch.sh" "$STAGE/"
 cp "$ROM" "$STAGE/star-raiders.rom"
