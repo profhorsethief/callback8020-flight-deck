@@ -16,7 +16,7 @@ The original game is run by Atari800; this project does not reimplement the
 game or distribute the cartridge image. This project is not affiliated with
 Atari, the game publisher, or the manufacturer of the Callback.
 
-## Status: v0.1 source-release candidate
+## Status: v0.1.0 source release
 
 The original personal build has been accepted on a Callback 8020 running
 Sailfish OS 5.3.0.22, built with the Sailfish 5.1.0.11 aarch64 Platform SDK.
@@ -121,9 +121,8 @@ Atari800 Development Team. The upstream project is licensed under the GNU
 General Public License, version 2 or later. See COPYING and the original
 upstream notices in UPSTREAM-README.txt.
 
-The recommended license for the Callback-specific source and generic assets
-is GPL-2.0-or-later, compatible with Atari800. The repository owner must
-confirm adoption of that license before making this candidate public.
+The Callback-specific software and generic cockpit artwork are licensed
+under GPL-2.0-or-later. See LICENSE.md for artwork and licensing details.
 The reference's rasterized DejaVu labels retain their corresponding font
 notices under licenses/.
 
