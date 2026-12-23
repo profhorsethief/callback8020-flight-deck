@@ -1,0 +1,673 @@
+diff --git a/src/sdl/callback-cockpit.h b/src/sdl/callback-cockpit.h
+new file mode 100644
+index 0000000..1b43073
+--- /dev/null
++++ b/src/sdl/callback-cockpit.h
+@@ -0,0 +1,192 @@
++#ifndef CALLBACK_COCKPIT_H
++#define CALLBACK_COCKPIT_H
++
++#include <SDL.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "antic.h"
++#include "memory.h"
++#include "screen.h"
++#include "callback-instruments.h"
++
++static SDL_Surface *callback_top;
++static SDL_Surface *callback_bottom;
++static SDL_Surface *callback_small;
++static SDL_Surface *callback_large;
++static SDL_Surface *callback_frame;
++static int callback_cockpit_state;
++static int callback_cockpit_geometry_logged;
++
++static void callback_cockpit_free(void)
++{
++    SDL_FreeSurface(callback_top);
++    SDL_FreeSurface(callback_bottom);
++    SDL_FreeSurface(callback_small);
++    SDL_FreeSurface(callback_large);
++    SDL_FreeSurface(callback_frame);
++    callback_top = callback_bottom = callback_small = callback_large =
++        callback_frame = NULL;
++}
++
++static SDL_Surface *callback_load_bmp(const char *dir, const char *name,
++                                      int w, int h, int font)
++{
++    char path[4096];
++    int n = snprintf(path, sizeof(path), "%s/%s", dir, name);
++    SDL_Surface *surface;
++    if (n < 0 || (size_t)n >= sizeof(path))
++        return NULL;
++    surface = SDL_LoadBMP(path);
++    if (!surface)
++        return NULL;
++    if (surface->w != w || surface->h != h ||
++        SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE) != 0 ||
++        (font && SDL_SetColorKey(surface, SDL_TRUE,
++            SDL_MapRGB(surface->format, 0, 0, 0)) != 0)) {
++        SDL_FreeSurface(surface);
++        return NULL;
++    }
++    return surface;
++}
++
++static int callback_cockpit_init(void)
++{
++    const char *dir;
++    if (callback_cockpit_state)
++        return callback_cockpit_state > 0;
++    dir = getenv("CALLBACK_COCKPIT_DIR");
++    if (!dir || !*dir) {
++        callback_cockpit_state = -1;
++        return 0;
++    }
++    callback_top = callback_load_bmp(dir, "cockpit-top.bmp", 480,140,0);
++    callback_bottom = callback_load_bmp(dir, "cockpit-bottom.bmp",480,140,0);
++    callback_small = callback_load_bmp(dir, "font-small.bmp",128,102,1);
++    callback_large = callback_load_bmp(dir, "font-large.bmp",256,186,1);
++    callback_frame = SDL_CreateRGBSurfaceWithFormat(0,480,640,32,
++        SDL_PIXELFORMAT_ARGB8888);
++    if (!callback_top || !callback_bottom || !callback_small ||
++        !callback_large || !callback_frame) {
++        fprintf(stderr,"Callback cockpit: assets unavailable; using original display\n");
++        callback_cockpit_free();
++        callback_cockpit_state = -1;
++        return 0;
++    }
++    atexit(callback_cockpit_free);
++    callback_cockpit_state = 1;
++    fprintf(stderr,"Callback cockpit: assets loaded\n");
++    return 1;
++}
++
++static void callback_text(SDL_Surface *font, const char *text,
++    int x, int y, int center, Uint8 r, Uint8 g, Uint8 b)
++{
++    int cw = font->w / 16, ch = font->h / 6;
++    size_t i;
++    if (center)
++        x -= (int)strlen(text)*cw/2;
++    SDL_SetSurfaceColorMod(font,r,g,b);
++    for (i = 0; text[i]; ++i) {
++        unsigned int c = (unsigned char)text[i];
++        SDL_Rect from, to;
++        if (c < 32U || c > 126U)
++            c = '?';
++        c -= 32U;
++        from.x = (int)(c%16U)*cw; from.y = (int)(c/16U)*ch;
++        from.w = cw; from.h = ch;
++        to.x = x + (int)i*cw; to.y = y;
++        to.w = cw; to.h = ch;
++        SDL_BlitSurface(font,&from,callback_frame,&to);
++    }
++}
++
++static void callback_instrument(const char *label, const char *value,
++    int x, int y, int center, int amber)
++{
++    callback_text(callback_small,label,x,y,center,155,174,181);
++    callback_text(callback_large,value,x,y+18,center,
++        amber ? 255 : 120,amber ? 189 : 244,amber ? 104 : 237);
++}
++
++static void callback_draw_values(void)
++{
++    static const char *const targets[] =
++        {"ENEMY 0","ENEMY 1","STARBASE","HYPERWARP"};
++    CallbackInstruments v;
++    const char *target = "--";
++    int have = callback_instruments_decode(MEMORY_mem,65536U,
++        (unsigned int)ANTIC_dlist,(const unsigned char *)Screen_atari,
++        Screen_WIDTH,Screen_HEIGHT,&v);
++    if (have)
++        target = targets[v.target[0]-'0'];
++
++    callback_instrument("VELOCITY",have?v.velocity:"--",132,32,1,0);
++    callback_instrument("ENERGY",have?v.energy:"----",245,32,1,0);
++    callback_instrument("KILLS",have?v.kills:"--",350,32,1,0);
++
++    callback_instrument("TARGET",target,139,517,0,have && v.target[0]=='3');
++    callback_instrument("RANGE",have?v.range:"----",319,517,0,0);
++    callback_instrument("HORIZONTAL",have?v.horizontal:"---",139,572,0,0);
++    callback_instrument("VERTICAL",have?v.vertical:"---",319,572,0,0);
++}
++
++/* Compose only on the portrait display. Crop the existing rendered
++   game rectangle and fit it without changing its displayed aspect. */
++static int callback_cockpit_upload(SDL_Surface *screen, SDL_Texture *texture)
++{
++    SDL_Rect source, game, top = {0,0,480,140}, bottom = {0,500,480,140};
++    SDL_BlendMode old_blend;
++    int tw, th, result;
++
++    if (!screen || !texture || screen->w != 480 || screen->h != 640 ||
++        SDL_QueryTexture(texture,NULL,NULL,&tw,&th) != 0 ||
++        tw != 480 || th != 640)
++        return 0;
++    if (!callback_cockpit_init())
++        return 0;
++
++    source.x = VIDEOMODE_dest_offset_left;
++    source.y = VIDEOMODE_dest_offset_top;
++    source.w = VIDEOMODE_dest_width;
++    source.h = VIDEOMODE_dest_height;
++
++    if (source.x < 0 || source.y < 0 || source.w <= 0 ||
++        source.h <= 0 || source.x > 480-source.w ||
++        source.y > 640-source.h)
++        return 0;
++
++    if (source.w*360 >= source.h*480) {
++        game.w = 480;
++        game.h = source.h*480/source.w;
++    } else {
++        game.h = 360;
++        game.w = source.w*360/source.h;
++    }
++    game.x = (480-game.w)/2;
++    game.y = 140+(360-game.h)/2;
++    if (!callback_cockpit_geometry_logged) {
++        fprintf(stderr,"Callback cockpit: game %d,%d %dx%d -> %d,%d %dx%d\n",
++            source.x,source.y,source.w,source.h,game.x,game.y,game.w,game.h);
++        callback_cockpit_geometry_logged = 1;
++    }
++
++    if (SDL_FillRect(callback_frame,NULL,
++        SDL_MapRGB(callback_frame->format,0,0,0)) != 0)
++        return 0;
++    if (SDL_GetSurfaceBlendMode(screen,&old_blend) != 0 ||
++        SDL_SetSurfaceBlendMode(screen,SDL_BLENDMODE_NONE) != 0)
++        return 0;
++    result = SDL_BlitScaled(screen,&source,callback_frame,&game);
++    SDL_SetSurfaceBlendMode(screen,old_blend);
++    if (result != 0 ||
++        SDL_BlitSurface(callback_top,NULL,callback_frame,&top) != 0 ||
++        SDL_BlitSurface(callback_bottom,NULL,callback_frame,&bottom) != 0)
++        return 0;
++
++    callback_draw_values();
++    return SDL_UpdateTexture(texture,NULL,callback_frame->pixels,
++                             callback_frame->pitch) == 0;
++}
++
++#endif
+diff --git a/src/sdl/callback-commands.h b/src/sdl/callback-commands.h
+new file mode 100644
+index 0000000..0f52ae0
+--- /dev/null
++++ b/src/sdl/callback-commands.h
+@@ -0,0 +1,216 @@
++#ifndef CALLBACK_COMMANDS_H
++#define CALLBACK_COMMANDS_H
++
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++
++static int callback_keypad_commands(int original)
++{
++    static const int physical[12] = {
++        KEY_0, KEY_1, KEY_2, KEY_3,
++        KEY_4, KEY_5, KEY_6, KEY_7,
++        KEY_8, KEY_9, 522, 523
++    };
++
++    static const int commands[12] = {
++        AKEY_0, AKEY_NONE, AKEY_s, AKEY_NONE,
++        AKEY_f, AKEY_c, AKEY_a, AKEY_g,
++        AKEY_l, AKEY_h, AKEY_m, AKEY_t
++    };
++
++    static const char *const labels[12] = {
++        "Full stop", "Decelerate", "Shields",
++        "Accelerate", "Front view", "Attack computer",
++        "Rear view", "Galactic chart", "Sector scan",
++        "Hyperwarp", "Target select", "Tracking"
++    };
++
++    static const int speeds[10] = {
++        AKEY_0, AKEY_1, AKEY_2, AKEY_3, AKEY_4,
++        AKEY_5, AKEY_6, AKEY_7, AKEY_8, AKEY_9
++    };
++
++    static int fd = -2;
++    static int gear = 0;
++
++    static unsigned int previous = 0;
++    static int primed = 0;
++
++    static int queue[32];
++    static int head = 0;
++    static int tail = 0;
++    static int count = 0;
++
++    static int active = AKEY_NONE;
++    static int frames = 0;
++    static int release_gap = 0;
++
++    unsigned char keys[(KEY_MAX + 8) / 8] = {0};
++
++    unsigned int mask = 0;
++    unsigned int rising;
++
++    const char *enabled;
++    const char *device;
++
++    int i;
++
++    enabled = getenv("CALLBACK_KEYPAD_MAP");
++
++    if (enabled == NULL || strcmp(enabled, "1") != 0)
++        return original;
++
++    if (UI_is_active || SDL_GetKeyboardFocus() == NULL) {
++        primed = 0;
++        head = tail = count = 0;
++        frames = release_gap = 0;
++        active = AKEY_NONE;
++
++        return UI_is_active ? original : AKEY_NONE;
++    }
++
++    if (fd == -2) {
++        device = getenv("CALLBACK_FIRE_EVDEV");
++
++        if (device == NULL) {
++            fd = -1;
++            return original;
++        }
++
++        fd = open(device, O_RDONLY | O_NONBLOCK);
++
++        if (fd < 0) {
++            perror("Callback command keypad");
++            return original;
++        }
++
++        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
++
++        fprintf(stderr,
++            "Callback command keypad: enabled on %s\n",
++            device);
++    }
++
++    if (fd < 0)
++        return original;
++
++    if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0) {
++        perror("Callback command state");
++        close(fd);
++        fd = -1;
++        return original;
++    }
++
++    for (i = 0; i < 12; ++i) {
++        if (keys[physical[i] / 8] &
++            (1U << (physical[i] % 8))) {
++
++            mask |= 1U << i;
++        }
++    }
++
++    if (!primed) {
++        previous = mask;
++        primed = 1;
++    }
++
++    rising = mask & ~previous;
++    previous = mask;
++
++    for (i = 0; i < 12; ++i) {
++        if (!(rising & (1U << i)))
++            continue;
++
++        if (count >= 32) {
++            fprintf(stderr,
++                "Callback command queue full\n");
++            continue;
++        }
++
++        queue[tail] = i;
++        tail = (tail + 1) % 32;
++        ++count;
++    }
++
++    /* Suppress duplicate SDL numeric keyboard commands. */
++    switch (original) {
++        case AKEY_0:
++        case AKEY_1:
++        case AKEY_2:
++        case AKEY_3:
++        case AKEY_4:
++        case AKEY_5:
++        case AKEY_6:
++        case AKEY_7:
++        case AKEY_8:
++        case AKEY_9:
++        case AKEY_ASTERISK:
++        case AKEY_HASH:
++            original = AKEY_NONE;
++            break;
++        default:
++            break;
++    }
++
++    /* Preserve the emulator's special system commands. */
++    if (original < AKEY_NONE)
++        return original;
++
++    if (frames > 0) {
++        --frames;
++
++        if (frames == 0)
++            release_gap = 1;
++
++        return active;
++    }
++
++    if (release_gap) {
++        release_gap = 0;
++        return AKEY_NONE;
++    }
++
++    if (count == 0)
++        return original;
++
++    i = queue[head];
++
++    head = (head + 1) % 32;
++    --count;
++
++    if (i == 0 || i == 1 || i == 3) {
++        if (i == 0)
++            gear = 0;
++
++        if (i == 1 && gear > 0)
++            --gear;
++
++        if (i == 3 && gear < 9)
++            ++gear;
++
++        active = speeds[gear];
++
++        fprintf(stderr,
++            "Callback command: %s [speed setting=%d]\n",
++            labels[i], gear);
++    }
++    else {
++        active = commands[i];
++
++        fprintf(stderr,
++            "Callback command: %s\n",
++            labels[i]);
++    }
++
++    /* Hold the emulated key for three frames total. */
++    frames = 2;
++
++    return active;
++}
++
++#endif
+diff --git a/src/sdl/callback-instruments.h b/src/sdl/callback-instruments.h
+new file mode 100644
+index 0000000..912a6d3
+--- /dev/null
++++ b/src/sdl/callback-instruments.h
+@@ -0,0 +1,105 @@
++#ifndef CALLBACK_INSTRUMENTS_H
++#define CALLBACK_INSTRUMENTS_H
++
++#include <stddef.h>
++#include <string.h>
++
++typedef struct {
++    char velocity[3], kills[3], energy[5], target[2];
++    char horizontal[4], vertical[4], range[5];
++} CallbackInstruments;
++
++static unsigned int callback_code(const unsigned char *p, size_t i)
++{
++    return p[i] & 0x3fU;
++}
++
++static int callback_digits(const unsigned char *p, size_t n, char *out)
++{
++    size_t i;
++    for (i = 0; i < n; ++i) {
++        unsigned int c = callback_code(p, i);
++        if (c > 9U)
++            return 0;
++        out[i] = (char)('0' + c);
++    }
++    out[n] = '\0';
++    return 1;
++}
++
++static int callback_signed(const unsigned char *p, size_t n,
++                           char *out, int infinity)
++{
++    unsigned int c = callback_code(p, 0);
++    if (c != 0x0fU && c != 0x10U)
++        return 0;
++    out[0] = c == 0x0fU ? '-' : '+';
++    if (infinity && callback_code(p, 1) == 0x0eU) {
++        if (callback_code(p, 2) != 0x0aU ||
++            callback_code(p, 3) != 0x0aU)
++            return 0;
++        memcpy(out + 1, "INF", 4);
++        return 1;
++    }
++    return callback_digits(p + 1, n, out + 1);
++}
++
++/* Read only the seven instrument values, with a guard against stale
++   memory while the game is displaying its introduction or chart. */
++static int callback_instruments_decode(const unsigned char *ram,
++    size_t ram_size, unsigned int dlist, const unsigned char *screen,
++    size_t stride, size_t height, CallbackInstruments *out)
++{
++    static const unsigned char tail[] = {0x46,0x49,0x09,0x20,0x06,0x00};
++    static const unsigned char labels[][2] = {
++        {0,0x12}, {1,0x0b}, {5,0x15}, {6,0x0b}, {10,0x0d},
++        {11,0x0b}, {18,0x0b}, {21,0x14}, {22,0x0b},
++        {27,0x11}, {28,0x0b}, {33,0x13}, {34,0x0b}
++    };
++    static const unsigned char visible_cells[] = {0,5,10,21,27,33};
++    const unsigned char *p;
++    CallbackInstruments v;
++    unsigned char bg;
++    size_t i, x, y;
++
++    if (!ram || !screen || !out || ram_size < 0x971U ||
++        stride < 384U || height < 240U || dlist != 0x280U)
++        return 0;
++    if ((ram[0x282] & 0x0fU) == 1U ||
++        memcmp(ram + 0x2e1, tail, sizeof(tail)) != 0)
++        return 0;
++    p = ram + 0x949;
++    for (i = 0; i < sizeof(labels)/sizeof(labels[0]); ++i)
++        if (callback_code(p, labels[i][0]) != labels[i][1])
++            return 0;
++
++    /* The status area must actually contain visible text, not just
++       values left in memory during a transition. */
++    bg = screen[230U*stride + 24U];
++    for (i = 0; i < sizeof(visible_cells); ++i) {
++        size_t cell = visible_cells[i];
++        size_t x0 = 32U + (cell % 20U)*16U;
++        size_t y0 = cell < 20U ? 201U : 212U;
++        unsigned int ink = 0;
++        for (y = y0; y < y0 + 8U; ++y)
++            for (x = x0; x < x0 + 16U; ++x)
++                if (screen[y*stride+x] != bg)
++                    ++ink;
++        if (ink == 0U || ink == 128U)
++            return 0;
++    }
++
++    if (!callback_digits(p + 2, 2, v.velocity) ||
++        !callback_digits(p + 7, 2, v.kills) ||
++        !callback_digits(p + 12, 4, v.energy) ||
++        !callback_digits(p + 19, 1, v.target) ||
++        !callback_signed(p + 23, 2, v.horizontal, 0) ||
++        !callback_signed(p + 29, 2, v.vertical, 0) ||
++        !callback_signed(p + 35, 3, v.range, 1) ||
++        v.target[0] > '3')
++        return 0;
++
++    *out = v;
++    return 1;
++}
++#endif
+diff --git a/src/sdl/input.c b/src/sdl/input.c
+index 7e4ed16..567bca0 100644
+--- a/src/sdl/input.c
++++ b/src/sdl/input.c
+@@ -1079,7 +1079,18 @@ static Uint32 ResizeDelayCallback(Uint32 interval, void *param)
+ static unsigned char *atari_screen_backup;
+ #endif
+ 
++#include "callback-commands.h"
++
++static int callback_original_keyboard(void);
++
+ int PLATFORM_Keyboard(void)
++{
++    return callback_keypad_commands(
++        callback_original_keyboard()
++    );
++}
++
++static int callback_original_keyboard(void)
+ {
+ 	int shiftctrl = 0;
+ 	SDL_Event event;
+@@ -2632,8 +2643,93 @@ int PLATFORM_PORT(int num)
+ #endif
+ }
+ 
++
++/* Callback 8020 native fire-input adapter. */
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <stdlib.h>
++#include <stdio.h>
++
++static int callback_fire_pressed(void)
++{
++    static int fd = -2;
++    static int previous = 0;
++
++    unsigned char keys[(KEY_MAX + 8) / 8] = {0};
++
++    const char *device;
++    int pressed;
++
++    if (SDL_GetKeyboardFocus() == NULL) {
++        previous = 0;
++        return 0;
++    }
++
++    if (fd == -2) {
++        device = getenv("CALLBACK_FIRE_EVDEV");
++
++        if (device == NULL || *device == '\0') {
++            fd = -1;
++            return 0;
++        }
++
++        fd = open(device, O_RDONLY | O_NONBLOCK);
++
++        if (fd < 0) {
++            perror("Callback fire input");
++            return 0;
++        }
++
++        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
++
++        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)),
++                  keys) < 0 ||
++            !(keys[KEY_SELECT / 8] &
++                (1U << (KEY_SELECT % 8)))) {
++
++            fprintf(stderr,
++                "Callback: center key not supported\n");
++
++            close(fd);
++            fd = -1;
++            return 0;
++        }
++
++        fprintf(stderr,
++            "Callback fire input: enabled on %s\n",
++            device);
++    }
++
++    if (fd < 0)
++        return 0;
++
++    if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0) {
++        perror("Callback fire state");
++        close(fd);
++        fd = -1;
++        previous = 0;
++        return 0;
++    }
++
++    pressed = !!(keys[KEY_SELECT / 8] &
++                  (1U << (KEY_SELECT % 8)));
++
++    if (pressed != previous) {
++        fprintf(stderr, "Callback fire: %s\n",
++            pressed ? "PRESS" : "RELEASE");
++        previous = pressed;
++    }
++
++    return pressed;
++}
++
+ int PLATFORM_TRIG(int num)
+ {
++    if (num == 0 && callback_fire_pressed())
++        return 0;
++
+ #ifdef DONT_DISPLAY
+ 	return 1;
+ #else
+diff --git a/src/sdl/video_sw.c b/src/sdl/video_sw.c
+index 180c3d6..4e02b2f 100644
+--- a/src/sdl/video_sw.c
++++ b/src/sdl/video_sw.c
+@@ -913,6 +913,10 @@ static void DisplayPalBlendingScaled(void)
+ }
+ #endif /* PAL_BLENDING */
+ 
++#if SDL2
++#include "callback-cockpit.h"
++#endif
++
+ void SDL_VIDEO_SW_DisplayScreen(void)
+ {
+ #if SDL2
+@@ -920,7 +924,8 @@ void SDL_VIDEO_SW_DisplayScreen(void)
+ 		return;
+ 	}
+ 	(*blit_funcs[SDL_VIDEO_current_display_mode])();
+-	SDL_UpdateTexture(SDL_VIDEO_texture, NULL, SDL_VIDEO_screen->pixels, SDL_VIDEO_screen->pitch);
++	if (!callback_cockpit_upload(SDL_VIDEO_screen, SDL_VIDEO_texture))
++		SDL_UpdateTexture(SDL_VIDEO_texture, NULL, SDL_VIDEO_screen->pixels, SDL_VIDEO_screen->pitch);
+ 	SDL_RenderClear(SDL_VIDEO_renderer);
+ 	SDL_RenderCopy(SDL_VIDEO_renderer, SDL_VIDEO_texture, NULL, NULL);
+ 	SDL_RenderPresent(SDL_VIDEO_renderer);

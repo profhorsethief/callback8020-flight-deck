@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Star Raiders
+Comment=Callback flight-deck application
+Exec=/home/defaultuser/.local/share/callback-star-raiders/app-v0.1/launch.sh
+Icon=callback-star-raiders
+Terminal=false
+Categories=Game;
+StartupNotify=false
+X-Nemo-Application-Type=no-invoker
+
+[X-Sailjail]
+Sandboxing=Disabled
